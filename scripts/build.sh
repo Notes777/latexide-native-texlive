@@ -208,7 +208,10 @@ print_summary() {
 main() {
   echo "================================================="
   echo "  Android TeX Live Native Build"
-  echo "  Date: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+  # Intentionally shows actual wall-clock time for build logging purposes.
+  # This timestamp is NOT embedded in any build output.
+  echo "  Build started: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+  echo "  SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} (embedded in outputs)"
   echo "================================================="
 
   mkdir -p "${SOURCES_DIR}" "${BUILD_DIR}" "${OUTPUT_DIR}"

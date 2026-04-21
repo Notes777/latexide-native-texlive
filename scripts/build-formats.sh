@@ -100,13 +100,13 @@ prepare_texmf() {
   fi
 
   # Try to extract from a local ISO if present
-  local iso="${REPO_ROOT}/texlive${TEXLIVE_VERSION}-${TEXLIVE_DATE}.iso"
-  if [[ -f "${iso}" ]]; then
+  local iso_path="${REPO_ROOT}/texlive${TEXLIVE_VERSION}-${TEXLIVE_DATE}.iso"
+  if [[ -f "${iso_path}" ]]; then
     echo "==> Extracting texmf-dist from ISO"
     mkdir -p "${SOURCES_DIR}/texlive-texmf"
     local mnt
     mnt="$(mktemp -d)"
-    sudo mount -o loop,ro "${iso}" "${mnt}"
+    sudo mount -o loop,ro "${iso_path}" "${mnt}"
     cp -r "${mnt}/texmf-dist" "${SOURCES_DIR}/texlive-texmf/"
     sudo umount "${mnt}"
     rmdir "${mnt}"

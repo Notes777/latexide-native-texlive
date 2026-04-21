@@ -134,11 +134,12 @@ verify_archive() {
     fi
   done
 
-  # Check fmt files
+  # Check each expected .fmt file individually
   for fmt in pdflatex xelatex lualatex; do
-    if echo "${toc}" | grep -q "\.fmt"; then
-      pass "Archive contains .fmt files"
-      break
+    if echo "${toc}" | grep -qE "${fmt}\.fmt$"; then
+      pass "Archive contains: ${fmt}.fmt"
+    else
+      fail "Archive missing: ${fmt}.fmt"
     fi
   done
 }

@@ -151,15 +151,18 @@ static int build_latex_argv(
     const char *input_path,
     const char *out_dir)
 {
-    char out_dir_flag[4096];
-    snprintf(out_dir_flag, sizeof(out_dir_flag),
-             "-output-directory=%s", out_dir);
+    /* Use dynamic allocation for the flag to handle arbitrarily long paths. */
+    const char prefix[] = "-output-directory=";
+    size_t flag_len = sizeof(prefix) + strlen(out_dir);
+    char *out_dir_flag = (char *)malloc(flag_len);
+    if (!out_dir_flag) return -1;
+    snprintf(out_dir_flag, flag_len, "%s%s", prefix, out_dir);
 
     int i = 0;
     argv[i++] = strdup(engine_name);
     argv[i++] = strdup("-synctex=1");
     argv[i++] = strdup("-interaction=nonstopmode");
-    argv[i++] = strdup(out_dir_flag);
+    argv[i++] = out_dir_flag;  /* already allocated — freed by free_argv */
     argv[i++] = strdup(input_path);
     argv[i]   = NULL;
     return i;
@@ -196,6 +199,7 @@ Java_com_texengine_TexEngine_runPdfLatex(
     int argc = build_latex_argv(argv, "pdflatex", input_path, out_dir);
     free(input_path);
     free(out_dir);
+    if (argc < 0) return (jint)-1;
 
     jint rc = run_engine_forked("pdflatex", pdftex_main, argc, argv);
     free_argv(argv, argc);
@@ -224,6 +228,7 @@ Java_com_texengine_TexEngine_runXeLatex(
     int argc = build_latex_argv(argv, "xelatex", input_path, out_dir);
     free(input_path);
     free(out_dir);
+    if (argc < 0) return (jint)-1;
 
     jint rc = run_engine_forked("xelatex", xetex_main, argc, argv);
     free_argv(argv, argc);
@@ -252,6 +257,7 @@ Java_com_texengine_TexEngine_runLuaLatex(
     int argc = build_latex_argv(argv, "lualatex", input_path, out_dir);
     free(input_path);
     free(out_dir);
+    if (argc < 0) return (jint)-1;
 
     jint rc = run_engine_forked("lualatex", luatex_main, argc, argv);
     free_argv(argv, argc);
@@ -271,21 +277,30 @@ Java_com_texengine_TexEngine_runBibtex(
     char *aux_path = jstring_to_cstr(env, auxFile);
     if (!aux_path) return (jint)-1;
 
-    /* BibTeX takes the .aux file base name (without extension) */
-    char base[4096];
-    strncpy(base, aux_path, sizeof(base) - 1);
-    base[sizeof(base) - 1] = '\0';
+    /* BibTeX takes the .aux file base name (without extension).
+     * Use dynamic allocation to handle arbitrarily long paths. */
+    size_t aux_len = strlen(aux_path);
+    char *base = (char *)malloc(aux_len + 1);
+    if (!base) {
+        free(aux_path);
+        (*env)->ThrowNew(env,
+            (*env)->FindClass(env, "java/lang/OutOfMemoryError"),
+            "malloc failed for aux path");
+        return (jint)-1;
+    }
+    memcpy(base, aux_path, aux_len + 1);
+    free(aux_path);
+
     /* Strip trailing .aux extension if present */
-    size_t len = strlen(base);
+    size_t len = aux_len;
     if (len > 4 && strcmp(base + len - 4, ".aux") == 0) {
         base[len - 4] = '\0';
     }
-    free(aux_path);
 
     char *argv[MAX_ARGV];
     int i = 0;
     argv[i++] = strdup("bibtex");
-    argv[i++] = strdup(base);
+    argv[i++] = base;  /* base is already malloc'd; free_argv will free it */
     argv[i]   = NULL;
     int argc  = i;
 
