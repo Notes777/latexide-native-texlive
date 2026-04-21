@@ -1,0 +1,563 @@
+name: Build Android TeX Live Engines
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      abi:
+        description: 'Target ABI (arm64-v8a | armeabi-v7a | all)'
+        required: false
+        default: 'all'
+      skip_verify:
+        description: 'Skip post-build verification'
+        required: false
+        default: 'false'
+
+# ── Environment variables shared across all jobs ──────────────
+env:
+  SOURCE_DATE_EPOCH: "1700000000"
+  TZ: "UTC"
+  LC_ALL: "C"
+  NDK_VERSION: "r26d"
+  ANDROID_API: "21"
+  TEXLIVE_VERSION: "2026"
+  TEXLIVE_DATE: "20260301"
+
+jobs:
+  # ────────────────────────────────────────────────────────────
+  # Job 1 — Download and cache source archives
+  # This job runs once and its cache is shared by the build jobs.
+  # ────────────────────────────────────────────────────────────
+  download-sources:
+    name: Download source archives
+    runs-on: ubuntu-latest
+    outputs:
+      sources-cache-key: ${{ steps.cache-key.outputs.key }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute cache key
+        id: cache-key
+        run: |
+          key="sources-$(sha256sum deps/versions.txt | cut -c1-16)-v1"
+          echo "key=${key}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore source cache
+        id: cache-sources
+        uses: actions/cache@v4
+        with:
+          path: sources/
+          key: ${{ steps.cache-key.outputs.key }}
+
+      - name: Install download tools
+        if: steps.cache-sources.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            curl wget ca-certificates xz-utils
+
+      - name: Download all source archives
+        if: steps.cache-sources.outputs.cache-hit != 'true'
+        run: |
+          source deps/versions.txt
+          mkdir -p sources
+
+          _dl() {
+            local url="$1" dest="$2" sha="$3"
+            [[ -f "$dest" ]] && return
+            echo "==> Downloading $(basename "$dest")"
+            curl -fsSL --retry 5 --retry-delay 3 -o "$dest" "$url"
+            if [[ "$sha" != "VERIFY_ON_FIRST_RUN" ]]; then
+              echo "${sha}  ${dest}" | sha256sum -c -
+            fi
+          }
+
+          _dl "$ZLIB_URL"       "sources/zlib-${ZLIB_VERSION}.tar.gz"          "$ZLIB_SHA256"
+          _dl "$LIBPNG_URL"     "sources/libpng-${LIBPNG_VERSION}.tar.xz"      "$LIBPNG_SHA256"
+          _dl "$FREETYPE_URL"   "sources/freetype-${FREETYPE_VERSION}.tar.xz"  "$FREETYPE_SHA256"
+          _dl "$HARFBUZZ_URL"   "sources/harfbuzz-${HARFBUZZ_VERSION}.tar.xz"  "$HARFBUZZ_SHA256"
+          _dl "$ICU_URL"        "sources/icu4c-${ICU_VERSION}.tgz"             "$ICU_SHA256"
+          _dl "$GRAPHITE2_URL"  "sources/graphite2-${GRAPHITE2_VERSION}.tgz"   "$GRAPHITE2_SHA256"
+          _dl "$LUA_URL"        "sources/lua-${LUA_VERSION}.tar.gz"            "$LUA_SHA256"
+          _dl "$XZ_URL"         "sources/xz-${XZ_VERSION}.tar.xz"             "$XZ_SHA256"
+
+          # TeX Live source — may be large; warn if not available
+          tl_archive="sources/texlive-${TEXLIVE_DATE}-source.tar.xz"
+          if [[ ! -f "$tl_archive" ]]; then
+            echo "==> Downloading TeX Live $TEXLIVE_VERSION source (this is large ~1.5 GB)"
+            curl -fsSL --retry 3 --retry-delay 10 \
+              -o "$tl_archive" \
+              "$TEXLIVE_SOURCE_URL" || {
+                echo "::warning ::TeX Live source download failed; trying alternate mirror"
+                curl -fsSL --retry 3 \
+                  -o "$tl_archive" \
+                  "https://ftp.math.utah.edu/pub/tex/historic/systems/texlive/${TEXLIVE_VERSION}/texlive-${TEXLIVE_DATE}-source.tar.xz"
+              }
+          fi
+
+          # Android NDK
+          ndk_zip="sources/android-ndk-${NDK_VERSION}-linux.zip"
+          if [[ ! -f "$ndk_zip" ]]; then
+            echo "==> Downloading Android NDK ${NDK_VERSION}"
+            curl -fsSL --retry 5 \
+              -o "$ndk_zip" \
+              "https://dl.google.com/android/repository/android-ndk-${NDK_VERSION}-linux.zip"
+          fi
+
+          echo "==> All sources downloaded"
+          ls -lh sources/
+
+  # ────────────────────────────────────────────────────────────
+  # Job 2 — Build (matrix: one job per ABI)
+  # ────────────────────────────────────────────────────────────
+  build:
+    name: Build (${{ matrix.abi }})
+    runs-on: ubuntu-latest
+    needs: download-sources
+    strategy:
+      fail-fast: false
+      matrix:
+        abi:
+          - arm64-v8a
+          - armeabi-v7a
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            cmake \
+            ninja-build \
+            pkg-config \
+            autoconf \
+            automake \
+            libtool \
+            python3 \
+            libfontconfig1-dev \
+            libgl1-mesa-dev \
+            libx11-dev \
+            libxrandr-dev \
+            rsync \
+            xz-utils \
+            unzip \
+            curl \
+            ca-certificates \
+            git \
+            nasm \
+            texinfo \
+            flex \
+            bison \
+            libssl-dev \
+            zlib1g-dev
+          # Host TeX for initial format generation
+          sudo apt-get install -y --no-install-recommends \
+            texlive-base texlive-latex-base \
+            texlive-xetex texlive-luatex || true
+
+      - name: Restore source cache
+        uses: actions/cache@v4
+        with:
+          path: sources/
+          key: ${{ needs.download-sources.outputs.sources-cache-key }}
+
+      - name: Restore dependency build cache
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps/install/${{ matrix.abi }}/
+            build/${{ matrix.abi }}/deps/
+          key: deps-${{ matrix.abi }}-${{ hashFiles('deps/versions.txt') }}-v1
+          restore-keys: |
+            deps-${{ matrix.abi }}-
+
+      - name: Restore engine build cache
+        id: cache-engines
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/${{ matrix.abi }}/engines/
+            deps/install/${{ matrix.abi }}/lib/engines/
+            deps/install/${{ matrix.abi }}/bin/
+          key: engines-${{ matrix.abi }}-${{ hashFiles('deps/versions.txt') }}-v1
+          restore-keys: |
+            engines-${{ matrix.abi }}-
+
+      - name: Install Android NDK
+        run: |
+          source deps/versions.txt
+          NDK_HOME="${HOME}/android-ndk-${NDK_VERSION}"
+          if [[ ! -d "${NDK_HOME}" ]]; then
+            ndk_zip="sources/android-ndk-${NDK_VERSION}-linux.zip"
+            if [[ ! -f "${ndk_zip}" ]]; then
+              echo "::error ::NDK zip not in source cache; re-downloading"
+              curl -fsSL --retry 5 \
+                -o "${ndk_zip}" \
+                "https://dl.google.com/android/repository/android-ndk-${NDK_VERSION}-linux.zip"
+            fi
+            echo "==> Extracting Android NDK ${NDK_VERSION}"
+            unzip -q "${ndk_zip}" -d "${HOME}"
+          fi
+          echo "ANDROID_NDK_HOME=${NDK_HOME}" >> "$GITHUB_ENV"
+          echo "==> NDK at ${NDK_HOME}"
+          "${NDK_HOME}/ndk-build" --version || true
+
+      - name: Extract TeX Live source
+        run: |
+          source deps/versions.txt
+          tl_archive="sources/texlive-${TEXLIVE_DATE}-source.tar.xz"
+          tl_src="sources/texlive"
+          if [[ ! -d "${tl_src}" ]]; then
+            echo "==> Extracting TeX Live source"
+            mkdir -p "${tl_src}"
+            tar -xJf "${tl_archive}" -C "${tl_src}" --strip-components=1
+          else
+            echo "[SKIP] TeX Live source already extracted"
+          fi
+
+      - name: Build dependencies for ${{ matrix.abi }}
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        run: |
+          chmod +x scripts/*.sh
+          TARGETS_OVERRIDE="${{ matrix.abi }}" \
+          bash scripts/build-deps.sh
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_HOME }}
+
+      - name: Build TeX engines for ${{ matrix.abi }}
+        if: steps.cache-engines.outputs.cache-hit != 'true'
+        run: |
+          bash scripts/build-engines.sh
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_HOME }}
+
+      - name: Build libtexengine.so for ${{ matrix.abi }}
+        run: |
+          # Source env and run JNI build for this single ABI
+          source deps/versions.txt
+          source scripts/env.sh
+          mkdir -p output/lib/${{ matrix.abi }}
+
+          setup_target "$(
+            for t in "${TARGETS[@]}"; do
+              [[ "${t%%:*}" == "${{ matrix.abi }}" ]] && echo "$t" && break
+            done
+          )"
+
+          # Build JNI wrapper object
+          jni_obj="build/${{ matrix.abi }}/texengine_jni.o"
+          mkdir -p "$(dirname "${jni_obj}")"
+          "${CC}" \
+            ${CFLAGS} \
+            -I"${INSTALL_DIR}/include" \
+            -I"jni" \
+            -c jni/texengine.c \
+            -o "${jni_obj}"
+
+          # Collect engine libs
+          engine_libs=()
+          for eng in pdftex xetex luatex bibtex; do
+            lib="${INSTALL_DIR}/lib/engines/lib${eng}.a"
+            [[ -f "${lib}" ]] && engine_libs+=("${lib}")
+          done
+
+          # Link
+          "${CC}" \
+            -shared -fPIC \
+            ${LDFLAGS} \
+            -Wl,--whole-archive "${engine_libs[@]}" -Wl,--no-whole-archive \
+            "${jni_obj}" \
+            -L"${INSTALL_DIR}/lib" \
+            -lharfbuzz-icu -lharfbuzz -lfreetype -lgraphite2 \
+            -licui18n -licuuc -licudata \
+            -lpng16 -llua -llzma -lz \
+            -llog \
+            -Wl,--version-script=jni/texengine.map \
+            -Wl,-soname,libtexengine.so \
+            -o "output/lib/${{ matrix.abi }}/libtexengine.so"
+
+          "${STRIP}" --strip-debug "output/lib/${{ matrix.abi }}/libtexengine.so"
+          echo "==> libtexengine.so built for ${{ matrix.abi }}"
+          ls -lh "output/lib/${{ matrix.abi }}/libtexengine.so"
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_HOME }}
+
+      - name: Verify ${{ matrix.abi }} .so
+        run: |
+          so="output/lib/${{ matrix.abi }}/libtexengine.so"
+          echo "==> Checking ELF header"
+          readelf -h "${so}" | grep -E 'Machine|Class|Type'
+          echo "==> Checking dynamic dependencies"
+          readelf -d "${so}" | grep NEEDED || echo "(no dynamic deps — fully static!)"
+          echo "==> Checking JNI symbols"
+          nm -D "${so}" | grep -E 'Java_com_texengine' || true
+
+      - name: Upload libtexengine.so (${{ matrix.abi }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: libtexengine-${{ matrix.abi }}
+          path: output/lib/${{ matrix.abi }}/libtexengine.so
+          retention-days: 30
+          if-no-files-found: error
+
+  # ────────────────────────────────────────────────────────────
+  # Job 3 — Generate TeX formats and package runtime assets
+  # Runs after both ABI builds complete.
+  # ────────────────────────────────────────────────────────────
+  package:
+    name: Package TeX Live runtime assets
+    runs-on: ubuntu-latest
+    needs: build
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            cmake \
+            autoconf automake libtool \
+            pkg-config \
+            xz-utils \
+            rsync \
+            curl \
+            ca-certificates \
+            texlive-base texlive-latex-base \
+            texlive-xetex texlive-luatex || true
+
+      - name: Restore source cache
+        uses: actions/cache@v4
+        with:
+          path: sources/
+          key: sources-${{ hashFiles('deps/versions.txt') }}-v1
+          restore-keys: |
+            sources-
+
+      - name: Restore host engine build cache
+        id: cache-host-eng
+        uses: actions/cache@v4
+        with:
+          path: build/host-engines/
+          key: host-engines-${{ hashFiles('deps/versions.txt') }}-v1
+
+      - name: Extract TeX Live source
+        run: |
+          source deps/versions.txt
+          tl_archive="sources/texlive-${TEXLIVE_DATE}-source.tar.xz"
+          tl_src="sources/texlive"
+          if [[ ! -d "${tl_src}" ]] && [[ -f "${tl_archive}" ]]; then
+            mkdir -p "${tl_src}"
+            tar -xJf "${tl_archive}" -C "${tl_src}" --strip-components=1
+          fi
+
+      - name: Build host engines for format generation
+        if: steps.cache-host-eng.outputs.cache-hit != 'true'
+        run: |
+          source deps/versions.txt
+          chmod +x scripts/*.sh
+          source scripts/env.sh
+          build_host_engines_for_formats() {
+            local hbdir="${BUILD_DIR}/host-engines-build"
+            mkdir -p "${hbdir}" "${BUILD_DIR}/host-engines/bin"
+            pushd "${hbdir}" > /dev/null
+            "${SOURCES_DIR}/texlive/configure" \
+              --build=x86_64-linux-gnu \
+              --host=x86_64-linux-gnu \
+              --prefix="${BUILD_DIR}/host-engines" \
+              --disable-shared --enable-static \
+              --disable-native-texlive-build \
+              --without-x \
+              --disable-xdvi --disable-dvipdfm-x --disable-dvips \
+              --disable-dvipng --disable-dvisvgm \
+              --disable-tex4htk --disable-texdoc --disable-tlmgr \
+              --disable-texlive --disable-bibtexu --disable-makeindex \
+              --enable-pdftex --enable-xetex --enable-luatex \
+              --enable-bibtex --enable-synctex \
+              CFLAGS="-Os" CXXFLAGS="-Os -std=c++17"
+            make -j"$(nproc)"
+            for eng in pdftex xetex luatex bibtex; do
+              [[ -f "texk/web2c/${eng}" ]] && \
+                install -Dm755 "texk/web2c/${eng}" "${BUILD_DIR}/host-engines/bin/${eng}"
+            done
+            popd > /dev/null
+          }
+          build_host_engines_for_formats
+          # Symlinks
+          ln -sf pdftex "${BUILD_DIR}/host-engines/bin/pdflatex" || true
+          ln -sf xetex  "${BUILD_DIR}/host-engines/bin/xelatex"  || true
+          ln -sf luatex "${BUILD_DIR}/host-engines/bin/lualatex" || true
+          echo "Host engines built"
+
+      - name: Download TeX Live texmf (if not cached)
+        run: |
+          texmf_dir="sources/texlive-texmf"
+          if [[ ! -d "${texmf_dir}/texmf-dist" ]]; then
+            echo "==> Using system texmf as fallback"
+            mkdir -p "${texmf_dir}"
+            # Use system-installed TeX Live texmf if available
+            for sysdir in /usr/share/texmf /usr/share/texmf-dist \
+                          /usr/share/texlive/texmf-dist; do
+              if [[ -d "${sysdir}" ]]; then
+                echo "==> Symlinking ${sysdir} as texmf-dist"
+                ln -s "${sysdir}" "${texmf_dir}/texmf-dist"
+                break
+              fi
+            done
+          fi
+
+      - name: Generate TeX formats
+        run: |
+          chmod +x scripts/*.sh
+          bash scripts/build-formats.sh
+
+      - name: Package TeX Live runtime assets
+        run: |
+          bash scripts/package-assets.sh
+
+      - name: Verify archive integrity
+        run: |
+          archive="output/texlive-full.tar.xz"
+          echo "==> Archive info"
+          ls -lh "${archive}"
+          echo "==> Verifying xz integrity"
+          xz --test "${archive}"
+          echo "==> Archive contents (top-level)"
+          tar -tJf "${archive}" | head -30
+          echo "==> Checking for ls-R databases"
+          tar -tJf "${archive}" | grep 'ls-R' || echo "(no ls-R found)"
+          echo "==> Checking for .fmt files"
+          tar -tJf "${archive}" | grep '\.fmt$' || echo "(no .fmt files found)"
+
+      - name: Upload texlive-full.tar.xz
+        uses: actions/upload-artifact@v4
+        with:
+          name: texlive-full
+          path: output/texlive-full.tar.xz
+          retention-days: 30
+          if-no-files-found: error
+
+  # ────────────────────────────────────────────────────────────
+  # Job 4 — Combine artifacts and run final verification
+  # ────────────────────────────────────────────────────────────
+  verify:
+    name: Final verification
+    runs-on: ubuntu-latest
+    needs: [ build, package ]
+    if: ${{ github.event.inputs.skip_verify != 'true' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            binutils \
+            readelf \
+            file \
+            xz-utils \
+            rsync
+
+      - name: Download arm64-v8a artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: libtexengine-arm64-v8a
+          path: output/lib/arm64-v8a/
+
+      - name: Download armeabi-v7a artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: libtexengine-armeabi-v7a
+          path: output/lib/armeabi-v7a/
+
+      - name: Download texlive-full artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: texlive-full
+          path: output/
+
+      - name: Verify all outputs
+        run: |
+          set -euo pipefail
+          PASS=0; FAIL=0
+
+          pass() { echo "[PASS] $*"; ((PASS++)); }
+          fail() { echo "[FAIL] $*" >&2; ((FAIL++)); }
+
+          # ── libtexengine.so checks ──────────────────────────
+          for abi in arm64-v8a armeabi-v7a; do
+            so="output/lib/${abi}/libtexengine.so"
+            [[ -f "${so}" ]] && pass "${abi}: .so exists" || { fail "${abi}: .so MISSING"; continue; }
+
+            # ELF machine
+            machine="$(readelf -h "${so}" 2>/dev/null | awk '/Machine:/{print $2}')"
+            case "${abi}" in
+              arm64-v8a)   [[ "${machine}" == "AArch64" ]] && pass "${abi}: ELF machine=AArch64" || fail "${abi}: bad machine=${machine}" ;;
+              armeabi-v7a) [[ "${machine}" == "ARM"     ]] && pass "${abi}: ELF machine=ARM"     || fail "${abi}: bad machine=${machine}" ;;
+            esac
+
+            # Dynamic dependencies — only libc/liblog/libdl/libm allowed
+            banned_deps="$(readelf -d "${so}" 2>/dev/null | grep NEEDED |
+              sed 's/.*\[\(.*\)\]/\1/' |
+              grep -v -E '^(libc|liblog|libdl|libm|libstdc\+\+|libgcc|ld-android|libunwind|libatomic)\.so')" || true
+            if [[ -z "${banned_deps}" ]]; then
+              pass "${abi}: no banned shared library dependencies"
+            else
+              fail "${abi}: banned deps found: ${banned_deps}"
+            fi
+
+            # JNI symbols
+            for sym in runPdfLatex runXeLatex runLuaLatex runBibtex; do
+              nm -D "${so}" 2>/dev/null | grep -q "Java_com_texengine_TexEngine_${sym}" \
+                && pass "${abi}: JNI symbol ${sym} exported" \
+                || fail "${abi}: JNI symbol ${sym} MISSING"
+            done
+          done
+
+          # ── Archive checks ──────────────────────────────────
+          archive="output/texlive-full.tar.xz"
+          [[ -f "${archive}" ]] && pass "texlive-full.tar.xz exists" || fail "texlive-full.tar.xz MISSING"
+
+          xz --test "${archive}" 2>/dev/null && pass "xz integrity OK" || fail "xz integrity FAIL"
+
+          # Structure checks
+          for path in \
+            "texlive/2026/texmf-dist/web2c/texmf.cnf" \
+            "texlive/2026/texmf-var" \
+            "texlive/2026/texmf-config" \
+            "texlive/2026/texmf-local"; do
+            tar -tJf "${archive}" 2>/dev/null | grep -q "^${path}" \
+              && pass "Archive contains: ${path}" \
+              || fail "Archive missing: ${path}"
+          done
+
+          # ── Summary ─────────────────────────────────────────
+          echo ""
+          echo "═══════════════════════════════════════════════"
+          echo "  Verification: ${PASS} passed, ${FAIL} failed"
+          echo "═══════════════════════════════════════════════"
+          [[ "${FAIL}" -eq 0 ]] || { echo "::error ::Verification failed!"; exit 1; }
+
+      - name: Upload combined artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-texlive-full
+          path: |
+            output/lib/arm64-v8a/libtexengine.so
+            output/lib/armeabi-v7a/libtexengine.so
+            output/texlive-full.tar.xz
+          retention-days: 90
+          if-no-files-found: warn

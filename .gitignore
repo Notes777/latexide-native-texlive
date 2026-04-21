@@ -1,0 +1,79 @@
+# ── Build artefacts ───────────────────────────────────────────
+build/
+output/
+
+# ── Downloaded sources ────────────────────────────────────────
+sources/
+# Keep the versions file but ignore the actual downloaded archives
+!deps/versions.txt
+
+# ── Installed dependency prefixes ────────────────────────────
+deps/install/
+deps/build/
+
+# ── TeX Live ISO (too large for git) ─────────────────────────
+*.iso
+
+# ── OS / editor noise ────────────────────────────────────────
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+*.code-workspace
+
+# ── Python ───────────────────────────────────────────────────
+__pycache__/
+*.pyc
+*.pyo
+
+# ── C / C++ ──────────────────────────────────────────────────
+*.o
+*.a
+*.so
+*.so.*
+*.dylib
+
+# ── CMake ─────────────────────────────────────────────────────
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
+*.cmake
+!toolchain/android.toolchain.cmake
+!jni/CMakeLists.txt
+
+# ── Autoconf / automake ───────────────────────────────────────
+autom4te.cache/
+config.status
+config.log
+configure~
+
+# ── Logs ─────────────────────────────────────────────────────
+*.log
+
+# ── Test artefacts ───────────────────────────────────────────
+*.pdf
+*.synctex.gz
+*.aux
+*.bbl
+*.blg
+*.fmt
+*.fls
+*.fdb_latexmk
+*.out
+*.toc
+*.lof
+*.lot
+*.dvi
+
+# ── Secrets / env overrides ──────────────────────────────────
+.env
+.env.local
