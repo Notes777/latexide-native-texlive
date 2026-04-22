@@ -22,7 +22,7 @@ mkdir -p "${SOURCES_DIR}" "${OUTPUT_DIR}"
 # ─────────────────────────────────────────────────────────────
 download_sources() {
   echo "==> Downloading dependency sources"
-  download_verify "${ZLIB_URL}"      "${SOURCES_DIR}/zlib-${ZLIB_VERSION}.tar.gz"   "${ZLIB_SHA256}"
+  download_verify "${ZLIB_URL}"      "${SOURCES_DIR}/zlib-${ZLIB_VERSION}.tar.gz"   "${ZLIB_SHA256}"    "${ZLIB_URL_FALLBACK:-}"
   download_verify "${LIBPNG_URL}"    "${SOURCES_DIR}/libpng-${LIBPNG_VERSION}.tar.xz" "${LIBPNG_SHA256}"
   download_verify "${FREETYPE_URL}"  "${SOURCES_DIR}/freetype-${FREETYPE_VERSION}.tar.xz" "${FREETYPE_SHA256}"
   download_verify "${HARFBUZZ_URL}"  "${SOURCES_DIR}/harfbuzz-${HARFBUZZ_VERSION}.tar.xz" "${HARFBUZZ_SHA256}"
