@@ -22,14 +22,14 @@ mkdir -p "${SOURCES_DIR}" "${OUTPUT_DIR}"
 # ─────────────────────────────────────────────────────────────
 download_sources() {
   echo "==> Downloading dependency sources"
-  download_verify "${ZLIB_URL}"      "${SOURCES_DIR}/zlib-${ZLIB_VERSION}.tar.gz"   "${ZLIB_SHA256}"
-  download_verify "${LIBPNG_URL}"    "${SOURCES_DIR}/libpng-${LIBPNG_VERSION}.tar.xz" "${LIBPNG_SHA256}"
-  download_verify "${FREETYPE_URL}"  "${SOURCES_DIR}/freetype-${FREETYPE_VERSION}.tar.xz" "${FREETYPE_SHA256}"
+  download_verify "${ZLIB_URL}"      "${SOURCES_DIR}/zlib-${ZLIB_VERSION}.tar.gz"    "${ZLIB_SHA256}"    "${ZLIB_URL_FALLBACK:-}"
+  download_verify "${LIBPNG_URL}"    "${SOURCES_DIR}/libpng-${LIBPNG_VERSION}.tar.gz"  "${LIBPNG_SHA256}"  "${LIBPNG_URL_FALLBACK:-}"
+  download_verify "${FREETYPE_URL}"  "${SOURCES_DIR}/freetype-${FREETYPE_VERSION}.tar.gz" "${FREETYPE_SHA256}" "${FREETYPE_URL_FALLBACK:-}"
   download_verify "${HARFBUZZ_URL}"  "${SOURCES_DIR}/harfbuzz-${HARFBUZZ_VERSION}.tar.xz" "${HARFBUZZ_SHA256}"
-  download_verify "${ICU_URL}"       "${SOURCES_DIR}/icu4c-${ICU_VERSION}.tgz"       "${ICU_SHA256}"
+  download_verify "${ICU_URL}"       "${SOURCES_DIR}/icu4c-${ICU_VERSION}.tgz"         "${ICU_SHA256}"
   download_verify "${GRAPHITE2_URL}" "${SOURCES_DIR}/graphite2-${GRAPHITE2_VERSION}.tgz" "${GRAPHITE2_SHA256}"
-  download_verify "${LUA_URL}"       "${SOURCES_DIR}/lua-${LUA_VERSION}.tar.gz"      "${LUA_SHA256}"
-  download_verify "${XZ_URL}"        "${SOURCES_DIR}/xz-${XZ_VERSION}.tar.xz"        "${XZ_SHA256}"
+  download_verify "${LUA_URL}"       "${SOURCES_DIR}/lua-${LUA_VERSION}.tar.gz"        "${LUA_SHA256}"
+  download_verify "${XZ_URL}"        "${SOURCES_DIR}/xz-${XZ_VERSION}.tar.xz"          "${XZ_SHA256}"
   echo "==> All source archives present"
 }
 
@@ -69,7 +69,7 @@ build_libpng() {
   [[ -f "${stamp}" ]] && { echo "[SKIP] libpng already built for ${TARGET_ABI}"; return; }
 
   echo "==> Building libpng ${LIBPNG_VERSION} for ${TARGET_ABI}"
-  unpack_archive "${SOURCES_DIR}/libpng-${LIBPNG_VERSION}.tar.xz" "${bdir}"
+  unpack_archive "${SOURCES_DIR}/libpng-${LIBPNG_VERSION}.tar.gz" "${bdir}"
 
   pushd "${bdir}" > /dev/null
   ./configure \
@@ -97,7 +97,7 @@ build_freetype_bootstrap() {
   [[ -f "${stamp}" ]] && { echo "[SKIP] freetype-bootstrap already built for ${TARGET_ABI}"; return; }
 
   echo "==> Building FreeType ${FREETYPE_VERSION} (bootstrap) for ${TARGET_ABI}"
-  unpack_archive "${SOURCES_DIR}/freetype-${FREETYPE_VERSION}.tar.xz" "${bdir}"
+  unpack_archive "${SOURCES_DIR}/freetype-${FREETYPE_VERSION}.tar.gz" "${bdir}"
 
   pushd "${bdir}" > /dev/null
   ./configure \
@@ -261,7 +261,7 @@ build_freetype_full() {
   [[ -f "${stamp}" ]] && { echo "[SKIP] freetype-full already built for ${TARGET_ABI}"; return; }
 
   echo "==> Building FreeType ${FREETYPE_VERSION} (with HarfBuzz) for ${TARGET_ABI}"
-  unpack_archive "${SOURCES_DIR}/freetype-${FREETYPE_VERSION}.tar.xz" "${bdir}"
+  unpack_archive "${SOURCES_DIR}/freetype-${FREETYPE_VERSION}.tar.gz" "${bdir}"
 
   pushd "${bdir}" > /dev/null
   ./configure \
