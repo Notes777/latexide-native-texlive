@@ -1,0 +1,22 @@
+# Version script — controls symbol visibility in libtexengine.so
+#
+# Only the four JNI entry points are exported; everything else
+# (engine internals, kpathsea, ICU, HarfBuzz, FreeType, zlib, …)
+# is kept hidden to prevent symbol clashes with other libraries
+# loaded in the same process.
+
+{
+  global:
+    Java_com_texengine_TexEngine_runPdfLatex;
+    Java_com_texengine_TexEngine_runXeLatex;
+    Java_com_texengine_TexEngine_runLuaLatex;
+    Java_com_texengine_TexEngine_runBibtex;
+
+    # JNI_OnLoad / JNI_OnUnload are optional; include them if
+    # you add dynamic method registration in the future.
+    JNI_OnLoad;
+    JNI_OnUnload;
+
+  local:
+    *;
+};
