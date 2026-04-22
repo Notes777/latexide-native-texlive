@@ -71,15 +71,27 @@ jobs:
 
           _dl() {
             local url="$1" dest="$2" sha="$3"
+            local fallback="${4:-}"
+            local pkg
+            pkg="$(basename "$dest")"
             [[ -f "$dest" ]] && return
-            echo "==> Downloading $(basename "$dest")"
-            curl -fsSL --retry 5 --retry-delay 3 -o "$dest" "$url"
+            echo "==> [${pkg}] Downloading from ${url}"
+            if ! curl -fsSL --retry 5 --retry-delay 3 -o "$dest" "$url"; then
+              echo "::warning ::${pkg}: primary URL failed (${url})"
+              if [[ -n "$fallback" ]]; then
+                echo "==> [${pkg}] Trying fallback URL: ${fallback}"
+                curl -fsSL --retry 5 --retry-delay 3 -o "$dest" "$fallback"
+              else
+                echo "::error ::${pkg}: download failed and no fallback URL configured"
+                return 1
+              fi
+            fi
             if [[ "$sha" != "VERIFY_ON_FIRST_RUN" ]]; then
               echo "${sha}  ${dest}" | sha256sum -c -
             fi
           }
 
-          _dl "$ZLIB_URL"       "sources/zlib-${ZLIB_VERSION}.tar.gz"          "$ZLIB_SHA256"
+          _dl "$ZLIB_URL"       "sources/zlib-${ZLIB_VERSION}.tar.gz"          "$ZLIB_SHA256"  "$ZLIB_URL_FALLBACK"
           _dl "$LIBPNG_URL"     "sources/libpng-${LIBPNG_VERSION}.tar.xz"      "$LIBPNG_SHA256"
           _dl "$FREETYPE_URL"   "sources/freetype-${FREETYPE_VERSION}.tar.xz"  "$FREETYPE_SHA256"
           _dl "$HARFBUZZ_URL"   "sources/harfbuzz-${HARFBUZZ_VERSION}.tar.xz"  "$HARFBUZZ_SHA256"

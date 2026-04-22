@@ -126,13 +126,25 @@ download_verify() {
   local url="$1"
   local dest="$2"
   local sha256="$3"
+  local fallback="${4:-}"
+  local pkg
+  pkg="$(basename "$dest")"
   if [[ -f "${dest}" ]]; then
     echo "[SKIP] Already downloaded: ${dest}"
     verify_sha256 "${dest}" "${sha256}"
     return 0
   fi
-  echo "[DOWN] ${url} -> ${dest}"
-  curl -fsSL --retry 5 --retry-delay 3 -o "${dest}" "${url}"
+  echo "[DOWN] [${pkg}] from ${url}"
+  if ! curl -fsSL --retry 5 --retry-delay 3 -o "${dest}" "${url}"; then
+    echo "[WARN] [${pkg}]: primary URL failed (${url})" >&2
+    if [[ -n "$fallback" ]]; then
+      echo "[DOWN] [${pkg}]: trying fallback ${fallback}" >&2
+      curl -fsSL --retry 5 --retry-delay 3 -o "${dest}" "${fallback}"
+    else
+      echo "[ERROR] [${pkg}]: download failed and no fallback URL configured" >&2
+      return 1
+    fi
+  fi
   verify_sha256 "${dest}" "${sha256}"
 }
 
